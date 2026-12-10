@@ -43,6 +43,75 @@ class _MetaRefreshParser(HTMLParser):
             self.target = match.group(1).strip().strip("\"'")
 
 
+class _InlineScriptParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.scripts: list[str] = []
+        self._active = False
+        self._parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        values = {key.lower(): value or "" for key, value in attrs}
+        script_type = values.get("type", "").split(";", 1)[0].strip().lower()
+        if script_type in {"", "module", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "x-javascript"}:
+            self._active = True
+            self._parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._active:
+            self._parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._active:
+            self.scripts.append("".join(self._parts))
+            self._active = False
+            self._parts = []
+
+
+def _strip_js_comments(source: str) -> str:
+    """Remove JavaScript line/block comments without mistaking quoted URLs for comments."""
+    output: list[str] = []
+    quote: str | None = None
+    escaped = False
+    index = 0
+    while index < len(source):
+        char = source[index]
+        next_char = source[index + 1] if index + 1 < len(source) else ""
+        if quote:
+            output.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            output.append(char)
+            index += 1
+            continue
+        if char == "/" and next_char == "/":
+            index += 2
+            while index < len(source) and source[index] not in "\r\n":
+                index += 1
+            continue
+        if char == "/" and next_char == "*":
+            index += 2
+            while index < len(source) and source[index:index + 2] != "*/":
+                if source[index] in "\r\n":
+                    output.append(source[index])
+                index += 1
+            index = min(index + 2, len(source))
+            continue
+        output.append(char)
+        index += 1
+    return "".join(output)
+
+
 def _check_public_host(url: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -73,18 +142,23 @@ def _extract_client_redirect(html: str, base_url: str) -> tuple[str, str] | None
     if parser.target:
         return urljoin(base_url, unescape(parser.target)), "meta_refresh"
 
-    # Recognize only simple literal JavaScript redirects. No JavaScript is evaluated.
+    # Recognize only simple literal JavaScript redirects in inline scripts.
+    # Ignore comments so examples/documentation are not mistaken for active redirects.
+    scripts = _InlineScriptParser()
+    scripts.feed(html)
+    script_sources = [_strip_js_comments(script) for script in scripts.scripts]
     patterns = (
         (r"(?:window\s*\.\s*)?location\s*\.\s*replace\s*\(\s*(['\"])(.*?)\1\s*\)", "js_location_replace"),
         (r"(?:window\s*\.\s*)?location\s*\.\s*assign\s*\(\s*(['\"])(.*?)\1\s*\)", "js_location_assign"),
         (r"(?:window\s*\.\s*)?location(?:\s*\.\s*href)?\s*=\s*(['\"])(.*?)\1", "js_location_assignment"),
     )
     for pattern, method in patterns:
-        match = re.search(pattern, html, flags=re.IGNORECASE | re.DOTALL)
-        if match:
-            target = unescape(match.group(2).strip())
-            if target:
-                return urljoin(base_url, target), method
+        for script in script_sources:
+            match = re.search(pattern, script, flags=re.IGNORECASE | re.DOTALL)
+            if match:
+                target = unescape(match.group(2).strip())
+                if target:
+                    return urljoin(base_url, target), method
     return None
 
 
