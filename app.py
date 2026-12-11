@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -215,10 +216,10 @@ def _authorize(authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Missing or invalid bearer token")
 
 
-def _run(url: str, authorization: str | None) -> dict[str, Any]:
+def _run(url: str, authorization: str | None) -> str:
     _authorize(authorization)
     try:
-        return _resolve(url)
+        return _resolve(url)["final_url"]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except requests.RequestException as exc:
@@ -230,13 +231,13 @@ def health() -> dict[str, str]:
     return {"service": "public-redirect-resolver-api", "status": "ok", "version": "0.1.0"}
 
 
-@app.post("/bypass")
-def bypass_post(payload: BypassRequest, credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict[str, Any]:
+@app.post("/bypass", response_class=PlainTextResponse)
+def bypass_post(payload: BypassRequest, credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> str:
     authorization = f"{credentials.scheme} {credentials.credentials}" if credentials else None
     return _run(payload.url, authorization)
 
 
-@app.get("/bypass")
-def bypass_get(url: str = Query(..., min_length=8, max_length=2048), credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict[str, Any]:
+@app.get("/bypass", response_class=PlainTextResponse)
+def bypass_get(url: str = Query(..., min_length=8, max_length=2048), credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> str:
     authorization = f"{credentials.scheme} {credentials.credentials}" if credentials else None
     return _run(url, authorization)
