@@ -1,7 +1,7 @@
 # Earnlinks Resolver API (prototype)
 
 # Public Redirect Resolver API (prototype)
-Standalone HTTP API for resolving ordinary public redirects from HTTP/HTTPS URLs. This prototype accepts different domains but is not a hosted service and does not bypass site-specific gates.
+Standalone HTTP API for resolving ordinary public redirects from HTTP/HTTPS URLs. The `/bypass` endpoints return only the resolved URL as plain text. This prototype accepts different domains but does not bypass site-specific gates.
 
 ## Run locally
 
@@ -29,7 +29,11 @@ curl --get http://127.0.0.1:8000/bypass \
   --data-urlencode 'url=https://earnlinks.in/G2ts'
 ```
 
-The JSON response includes `status`, `input_url`, `final_url`, and the redirect `chain`.
+Both GET and POST return just the final URL as `text/plain`, with no JSON wrapper or redirect-chain fields. For example:
+
+```text
+https://destination.example/path
+```
 
 ## Protect before hosting
 
@@ -47,4 +51,4 @@ Send `Authorization: Bearer <token>` with requests. Keep the token private.
 - Accepts any HTTP/HTTPS input domain that resolves to public IP addresses; local, private, and reserved network destinations are blocked.
 - It follows regular HTTP redirects, HTML meta refresh, and simple literal JavaScript location redirects without executing JavaScript.
 - It does not defeat CAPTCHA, timers, login/task gates, or other access controls, and does not run the bookmarklet or its obfuscated third-party scripts.
-- A URL that needs site-specific interaction may return the interstitial page instead of its final destination.
+- A URL that needs site-specific interaction may return the interstitial page URL instead of its final destination; the plain-text response format does not bypass that gate.
